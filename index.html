@@ -241,7 +241,7 @@ function renderHome() {
     <button class="mode" onclick="go('stats')"><span class="ic">📊</span><b>학습 통계</b><span>강의별 정답률</span></button>
     <button class="mode" onclick="go('history')"><span class="ic">🗂</span><b>시험 기록</b><span>${S.history.length}회 응시</span></button>
   </div>
-  <p class="small muted" style="text-align:center;margin-top:18px">기록은 이 기기의 브라우저에만 저장됩니다.<br>홈 화면에 추가하면 앱처럼 오프라인에서도 쓸 수 있어요.</p>`;
+  <p class="small muted" style="text-align:center;margin-top:18px">기록은 이 기기의 브라우저에만 저장됩니다. <a href="#settings" onclick="event.preventDefault();go('settings');setTimeout(()=>$('#backup')?.scrollIntoView({behavior:'smooth'}),50)" style="color:var(--pri);font-weight:600">기록 백업하기 →</a><br>홈 화면에 추가하면 앱처럼 오프라인에서도 쓸 수 있어요.</p>`;
 }
 
 /* ───────────── 강의 선택 ───────────── */
@@ -567,10 +567,107 @@ function renderSettings() {
     <div class="row"><div>화면 테마</div><div class="seg" style="width:180px">${[["auto", "자동"], ["light", "밝게"], ["dark", "어둡게"]].map(([k, v]) => `<button class="${st.theme === k ? "on" : ""}" onclick="S.settings.theme='${k}';store.save();applySettings();renderSettings()">${v}</button>`).join("")}</div></div>
     <div class="row"><div>글자 크기</div><div class="seg" style="width:180px">${[[15, "작게"], [17, "보통"], [19, "크게"]].map(([k, v]) => `<button class="${st.fs === k ? "on" : ""}" onclick="S.settings.fs=${k};store.save();applySettings();renderSettings()">${v}</button>`).join("")}</div></div>
   </div>
+  <div class="card" id="backup">
+    <b>기록 백업 · 복원</b>
+    <div class="small muted" style="margin-top:2px">휴대폰 ↔ 컴퓨터로 기록을 옮기거나, 브라우저 데이터가 지워질 때를 대비해 보관하세요.</div>
+    <div class="small muted" style="margin-top:6px">현재 기록: 푼 문제 ${Object.keys(S.hist).length}개 · 오답노트 ${S.wrong.length} · 북마크 ${S.marks.length} · 시험 기록 ${S.history.length}회${S.lastBackup ? ` · 마지막 백업 ${new Date(S.lastBackup).toLocaleDateString("ko-KR")}` : ""}</div>
+    <div class="grid2" style="margin-top:12px">
+      <button class="btn pri" onclick="exportFile()">📁 파일로 저장</button>
+      <button class="btn ghost" onclick="exportCode()">📋 백업 코드 복사</button>
+      <button class="btn ghost" onclick="document.getElementById('importFile').click()">📂 파일 불러오기</button>
+      <button class="btn ghost" onclick="toggleCodeBox()">⌨︎ 코드 붙여넣기</button>
+    </div>
+    <input type="file" id="importFile" accept=".json,application/json,text/plain" style="display:none" onchange="importFromFile(this)">
+    <div id="codeBox" style="display:none;margin-top:12px">
+      <textarea id="codeIn" rows="4" placeholder="백업 코드(PHQ1:…)를 붙여넣으세요" style="width:100%;font:13px/1.4 ui-monospace,monospace;border:1px solid var(--line);border-radius:10px;padding:10px;background:var(--bg);color:var(--text)"></textarea>
+      <button class="btn pri block" style="margin-top:8px" onclick="importText(document.getElementById('codeIn').value)">복원하기</button>
+    </div>
+    <div class="small muted" style="margin-top:10px">복원할 때 <b>합치기</b>(두 기기의 기록을 모두 유지) 또는 <b>덮어쓰기</b>(백업 내용으로 교체)를 고를 수 있어요.</div>
+  </div>
   <div class="card">
     <div class="row"><div><div>학습 기록 초기화</div><div class="small muted">정답률·오답노트·북마크·시험 기록 삭제</div></div><button class="btn ghost" style="color:var(--bad)" onclick="resetAll()">초기화</button></div>
   </div>
   <p class="small muted" style="text-align:center">문항 ${QUESTIONS.length}개 · 1~15강 강의록 기반 자작 문제</p>`;
+}
+/* ───────────── 백업 / 복원 ───────────── */
+const BK_PREFIX = "PHQ1:";
+function backupData() {
+  return { app: "phon-quiz", v: 1, at: Date.now(), hist: S.hist, marks: S.marks, wrong: S.wrong, history: S.history, streak: S.streak, settings: S.settings };
+}
+const b64enc = str => btoa(unescape(encodeURIComponent(str)));
+const b64dec = str => decodeURIComponent(escape(atob(str)));
+function markBackedUp() { S.lastBackup = Date.now(); store.save(); }
+function exportFile() {
+  const blob = new Blob([JSON.stringify(backupData())], { type: "application/json" });
+  const name = `발음의원리_백업_${todayStr()}.json`;
+  const file = new File([blob], name, { type: "application/json" });
+  // 모바일: 공유 시트(파일 앱·카톡 등으로 저장), 그 외: 다운로드
+  if (navigator.canShare && navigator.canShare({ files: [file] }) && matchMedia("(hover:none)").matches) {
+    navigator.share({ files: [file], title: "발음의 원리 백업" }).then(() => { markBackedUp(); toast("백업 파일을 저장했어요"); }).catch(() => {});
+    return;
+  }
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  markBackedUp(); toast("백업 파일을 저장했어요");
+}
+async function exportCode() {
+  const code = BK_PREFIX + b64enc(JSON.stringify(backupData()));
+  try { await navigator.clipboard.writeText(code); markBackedUp(); toast(`백업 코드를 복사했어요 (${Math.ceil(code.length / 1024)}KB)`); }
+  catch (e) {
+    toggleCodeBox(true); const t = $("#codeIn"); t.value = code; t.select();
+    toast("자동 복사가 안 돼요. 직접 복사하세요");
+  }
+}
+function toggleCodeBox(force) { const b = $("#codeBox"); b.style.display = force || b.style.display === "none" ? "block" : "none"; }
+function importFromFile(input) {
+  const f = input.files && input.files[0]; if (!f) return;
+  const r = new FileReader();
+  r.onload = () => importText(String(r.result));
+  r.readAsText(f); input.value = "";
+}
+function parseBackup(text) {
+  text = (text || "").trim();
+  let obj;
+  if (text.startsWith(BK_PREFIX)) obj = JSON.parse(b64dec(text.slice(BK_PREFIX.length).replace(/\s+/g, "")));
+  else obj = JSON.parse(text);
+  if (!obj || obj.app !== "phon-quiz" || typeof obj.hist !== "object") throw new Error("형식 오류");
+  return obj;
+}
+function importText(text) {
+  let bk;
+  try { bk = parseBackup(text); } catch (e) { toast("올바른 백업 파일/코드가 아니에요"); return; }
+  const n = Object.keys(bk.hist || {}).length;
+  const when = new Date(bk.at).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
+  pendingBk = bk;
+  $("#sheetIn").innerHTML = `
+    <div style="display:flex;align-items:center"><b style="flex:1">백업 복원</b><button class="iconbtn" onclick="closeSheet()">✕</button></div>
+    <div class="small muted">${when}에 만든 백업 · 푼 문제 ${n}개 · 오답노트 ${(bk.wrong || []).length} · 북마크 ${(bk.marks || []).length}</div>
+    <button class="btn pri block" style="margin-top:14px;text-align:left" onclick="applyImport(true)">합치기<div class="small" style="font-weight:400;opacity:.85">지금 기기 기록 + 백업 기록을 모두 유지 (다른 기기와 기록 합칠 때)</div></button>
+    <button class="btn ghost block" style="margin-top:8px;text-align:left" onclick="applyImport(false)">덮어쓰기<div class="small muted" style="font-weight:400">지금 기기 기록을 지우고 백업 내용으로 교체</div></button>
+    <button class="btn ghost block" style="margin-top:8px" onclick="closeSheet()">취소</button>`;
+  $("#sheet").classList.add("open"); $("#sheetBg").classList.add("open");
+}
+let pendingBk = null;
+function applyImport(merge) {
+  const bk = pendingBk; if (!bk) return; pendingBk = null; closeSheet();
+  const valid = id => QMAP[id];
+  const inHist = {}; for (const [id, h] of Object.entries(bk.hist || {})) if (valid(id) && h && typeof h.c === "number") inHist[id] = { c: h.c | 0, w: h.w | 0, last: h.last ?? null };
+  const inMarks = (bk.marks || []).filter(valid), inWrong = (bk.wrong || []).filter(valid), inHistory = Array.isArray(bk.history) ? bk.history : [];
+  if (merge) {
+    // 같은 문제는 더 많이 푼 쪽 기록을 채택 → 같은 백업을 여러 번 합쳐도 중복 집계되지 않음
+    for (const [id, h] of Object.entries(inHist)) { const cur = S.hist[id]; if (!cur || h.c + h.w > cur.c + cur.w) S.hist[id] = h; }
+    S.marks = [...new Set([...S.marks, ...inMarks])];
+    S.wrong = [...new Set([...S.wrong, ...inWrong])].filter(id => S.hist[id]?.last !== true);
+    const seen = new Set(S.history.map(h => h.t)); S.history = S.history.concat(inHistory.filter(h => h && !seen.has(h.t))).sort((a, b) => b.t - a.t).slice(0, 50);
+    if (bk.streak && (bk.streak.day || "") > (S.streak.day || "")) S.streak = bk.streak;
+  } else {
+    S.hist = inHist; S.marks = inMarks; S.wrong = inWrong; S.history = inHistory.slice(0, 50);
+    S.streak = bk.streak || { day: "", n: 0, today: 0 };
+    if (bk.settings) { S.settings = Object.assign(S.settings, bk.settings); applySettings(); }
+  }
+  store.save(); toast(merge ? "기록을 합쳤어요" : "백업으로 복원했어요"); renderSettings();
 }
 function resetAll() {
   if (!confirm("모든 학습 기록을 삭제할까요?")) return;
